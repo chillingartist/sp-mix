@@ -24,11 +24,13 @@ if [ "$variant" != "full" ]; then
 	args+=("-DEXTRA_CONF_FILE=$conf")
 fi
 
+overlays=()
+
 # SP1M_STORAGE=low keeps the settings in their own region below 0xCE000 instead of
 # the default 0xF7000 (see boards/teenage_engineering/sp1/sp1-storage-low.overlay).
 case "${SP1M_STORAGE:-default}" in
 	default) ;;
-	low) args+=("-DEXTRA_DTC_OVERLAY_FILE=$here/boards/teenage_engineering/sp1/sp1-storage-low.overlay")
+	low) overlays+=("$here/boards/teenage_engineering/sp1/sp1-storage-low.overlay")
 	     low_suffix=-low ;;
 	*) echo "unknown SP1M_STORAGE ${SP1M_STORAGE} (default, low)" >&2; exit 1 ;;
 esac
@@ -42,9 +44,22 @@ if [ -n "${SP1M_MIDI:-}" ] && [ "${SP1M_MIDI}" != 0 ]; then
 	fi
 fi
 
+# SP1M_BT=1 adds the Bluetooth module UART probe/control command (docs/BLUETOOTH.md)
+if [ -n "${SP1M_BT:-}" ] && [ "${SP1M_BT}" != 0 ]; then
+	args+=("-DCONFIG_SP1M_BT=y")
+	overlays+=("$here/boards/teenage_engineering/sp1/sp1-bt.overlay")
+	bt_suffix=-bt
+fi
+
+if [ "${#overlays[@]}" -gt 0 ]; then
+	IFS=';'
+	args+=("-DEXTRA_DTC_OVERLAY_FILE=${overlays[*]}")
+	unset IFS
+fi
+
 # Which commit the binary is (shown by 'status'); -dirty: uncommitted changes.
 # SP1M_GIT overrides it, e.g. with the version of a release whose tag does not
 # exist yet.
 args+=("-DSP1M_GIT=${SP1M_GIT:-$(git -C "$here" describe --always --dirty --abbrev=7 2>/dev/null || echo unknown)}")
 
-west build -p auto -b sp1 -s "$here" -d "$here/build-$variant${midi_suffix:-}${low_suffix:-}" "$@" -- "${args[@]}"
+west build -p auto -b sp1 -s "$here" -d "$here/build-$variant${midi_suffix:-}${bt_suffix:-}${low_suffix:-}" "$@" -- "${args[@]}"

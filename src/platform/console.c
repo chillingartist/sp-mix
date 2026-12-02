@@ -35,6 +35,10 @@
 #include "audio.h"
 #include "codec.h"
 #endif
+#if defined(CONFIG_SP1M_BT)
+#include "bt.h"
+#include "wiced_hci.h"
+#endif
 
 static const struct device *const cdc = DEVICE_DT_GET(DT_NODELABEL(cdc_acm_uart0));
 
@@ -727,6 +731,228 @@ static void cmd_selftest(struct cli *c, int argc, char **argv)
 	}
 }
 
+#if defined(CONFIG_SP1M_BT)
+static const char *bt_state_name(enum bt_state st)
+{
+	switch (st) {
+	case BT_STATE_OFF:		return "off";
+	case BT_STATE_IDLE:		return "idle";
+	case BT_STATE_RECONNECTING:	return "reconn";
+	case BT_STATE_PAIRING:		return "pair";
+	case BT_STATE_CONNECTING:	return "connecting";
+	case BT_STATE_CONNECTED:	return "conn";
+	default:			return "?";
+	}
+}
+
+static void bt_print_status(void)
+{
+	struct bt_stats s;
+
+	bt_get_stats(&s);
+	outf("bt %s(%s) baud=%u tx=%u rx=%u drops=%u frames=%u junk=%u audio=%s(0x%04x) rts=%u",
+	     s.powered ? "on" : "off", bt_state_name(s.state),
+	     (unsigned)s.baud, (unsigned)s.tx_bytes, (unsigned)s.rx_bytes,
+	     (unsigned)s.rx_drops, (unsigned)s.frames, (unsigned)s.junk_bytes,
+	     s.audio_connected ? "conn" : "idle", s.audio_handle,
+	     (unsigned)s.mod_rts);
+	if (s.has_peer) {
+		outf(" saved=%02x:%02x:%02x:%02x:%02x:%02x nvram=%u",
+		     s.peer_bda_le[5], s.peer_bda_le[4], s.peer_bda_le[3],
+		     s.peer_bda_le[2], s.peer_bda_le[1], s.peer_bda_le[0],
+		     (unsigned)s.nvram_len);
+	}
+	out(NULL, "\r\n");
+}
+
+static void bt_report_send(const char *what, int err)
+{
+	if (err == 0) {
+		outf("bt %s sent\r\n", what);
+	} else if (err == -EPERM) {
+		out(NULL, "error: blocked (flash/NVRAM write or vendor download command)\r\n");
+	} else if (err == -EIO) {
+		out(NULL, "error: bt is off (run 'bt on' first)\r\n");
+	} else {
+		outf("error: bt %s failed (%d)\r\n", what, err);
+	}
+}
+
+static void cmd_bt(struct cli *c, int argc, char **argv)
+{
+	ARG_UNUSED(c);
+
+	const char *sub = argv[1];
+
+	if (strcmp(sub, "on") == 0) {
+		int err = bt_power(true);
+
+		if (err == 0) {
+			out(NULL, "bt on (reset released; waiting for events)\r\n");
+		} else {
+			outf("error: bt on failed (%d)\r\n", err);
+		}
+	} else if (strcmp(sub, "off") == 0) {
+		(void)bt_power(false);
+		out(NULL, "bt off (held in reset)\r\n");
+	} else if (strcmp(sub, "status") == 0) {
+		bt_print_status();
+	} else if (strcmp(sub, "baud") == 0) {
+		int rate;
+
+		if (argc < 3 || !cli_parse_int(argv[2], 9600, 1000000, &rate)) {
+			out(NULL, "error: bt baud <9600..1000000>\r\n");
+			return;
+		}
+		int err = bt_set_baud((uint32_t)rate);
+
+		if (err == 0) {
+			outf("bt baud %d\r\n", rate);
+		} else {
+			outf("error: bt baud failed (%d)\r\n", err);
+		}
+	} else if (strcmp(sub, "ver") == 0) {
+		bt_report_send("ver", bt_send_cmd(WICED_CMD_MISC_GET_VERSION, NULL, 0));
+	} else if (strcmp(sub, "ping") == 0) {
+		const uint8_t tag[4] = { 'S', 'P', '1', 'M' };
+
+		bt_report_send("ping", bt_send_cmd(WICED_CMD_MISC_PING, tag, sizeof(tag)));
+	} else if (strcmp(sub, "bda") == 0) {
+		bt_report_send("bda", bt_send_cmd(WICED_CMD_READ_LOCAL_BDA, NULL, 0));
+	} else if (strcmp(sub, "scan") == 0) {
+		uint8_t on = 1;
+
+		bt_report_send("scan", bt_send_cmd(WICED_CMD_INQUIRY, &on, 1));
+	} else if (strcmp(sub, "stopscan") == 0) {
+		uint8_t on = 0;
+
+		bt_report_send("stopscan", bt_send_cmd(WICED_CMD_INQUIRY, &on, 1));
+	} else if (strcmp(sub, "vis") == 0) {
+		int disc = 1, conn = 1;
+
+		if (argc >= 3 && !cli_parse_int(argv[2], 0, 1, &disc)) {
+			out(NULL, "error: bt vis <0|1> [0|1]\r\n");
+			return;
+		}
+		if (argc >= 4 && !cli_parse_int(argv[3], 0, 1, &conn)) {
+			out(NULL, "error: bt vis <0|1> [0|1]\r\n");
+			return;
+		}
+		uint8_t p[2] = { (uint8_t)disc, (uint8_t)conn };
+
+		bt_report_send("vis", bt_send_cmd(WICED_CMD_SET_VISIBILITY, p, sizeof(p)));
+	} else if (strcmp(sub, "pair") == 0) {
+		int on = 1;
+
+		if (argc >= 3 && !cli_parse_int(argv[2], 0, 1, &on)) {
+			out(NULL, "error: bt pair <0|1>\r\n");
+			return;
+		}
+		uint8_t p = (uint8_t)on;
+
+		bt_report_send("pair", bt_send_cmd(WICED_CMD_SET_PAIRING_MODE, &p, 1));
+	} else if (strcmp(sub, "connect") == 0) {
+		uint8_t p[7];
+
+		if (argc < 3 || !wiced_hci_parse_bda(argv[2], p)) {
+			out(NULL, "error: bt connect <AA:BB:CC:DD:EE:FF> [i2s|uart|sine]\r\n");
+			return;
+		}
+		p[6] = WICED_AUDIO_ROUTE_I2S;
+		if (argc >= 4) {
+			if (strcmp(argv[3], "i2s") == 0) {
+				p[6] = WICED_AUDIO_ROUTE_I2S;
+			} else if (strcmp(argv[3], "uart") == 0) {
+				p[6] = WICED_AUDIO_ROUTE_UART;
+			} else if (strcmp(argv[3], "sine") == 0) {
+				p[6] = WICED_AUDIO_ROUTE_SINE;
+			} else {
+				out(NULL, "error: route must be i2s, uart or sine\r\n");
+				return;
+			}
+		}
+		bt_report_send("connect", bt_send_cmd(WICED_CMD_AUDIO_CONNECT, p, sizeof(p)));
+	} else if (strcmp(sub, "start") == 0) {
+		struct bt_stats s;
+		uint8_t sf = WICED_AUDIO_SF_48K;
+
+		bt_get_stats(&s);
+		if (argc >= 3) {
+			if (strcmp(argv[2], "48") == 0) {
+				sf = WICED_AUDIO_SF_48K;
+			} else if (strcmp(argv[2], "44") == 0) {
+				sf = WICED_AUDIO_SF_44_1K;
+			} else if (strcmp(argv[2], "32") == 0) {
+				sf = WICED_AUDIO_SF_32K;
+			} else if (strcmp(argv[2], "16") == 0) {
+				sf = WICED_AUDIO_SF_16K;
+			} else {
+				out(NULL, "error: bt start [48|44|32|16]\r\n");
+				return;
+			}
+		}
+		uint8_t p[4] = {
+			(uint8_t)(s.audio_handle & 0xFFu),
+			(uint8_t)((s.audio_handle >> 8) & 0xFFu),
+			sf,
+			WICED_AUDIO_CH_STEREO,
+		};
+
+		bt_report_send("start", bt_send_cmd(WICED_CMD_AUDIO_START, p, sizeof(p)));
+	} else if (strcmp(sub, "stop") == 0) {
+		struct bt_stats s;
+
+		bt_get_stats(&s);
+		uint8_t p[2] = {
+			(uint8_t)(s.audio_handle & 0xFFu),
+			(uint8_t)((s.audio_handle >> 8) & 0xFFu),
+		};
+
+		bt_report_send("stop", bt_send_cmd(WICED_CMD_AUDIO_STOP, p, sizeof(p)));
+	} else if (strcmp(sub, "disc") == 0) {
+		struct bt_stats s;
+
+		bt_get_stats(&s);
+		uint8_t p[2] = {
+			(uint8_t)(s.audio_handle & 0xFFu),
+			(uint8_t)((s.audio_handle >> 8) & 0xFFu),
+		};
+
+		bt_report_send("disc", bt_send_cmd(WICED_CMD_AUDIO_DISCONNECT, p, sizeof(p)));
+	} else if (strcmp(sub, "raw") == 0) {
+		uint8_t buf[32];
+		int n;
+
+		if (argc < 3) {
+			out(NULL, "error: bt raw <hexbytes>\r\n");
+			return;
+		}
+		n = wiced_hci_parse_hex(argv[2], buf, sizeof(buf));
+		if (n <= 0) {
+			out(NULL, "error: invalid hex (even number of hex digits, no spaces)\r\n");
+			return;
+		}
+		bt_report_send("raw", bt_send_raw(buf, (size_t)n));
+	} else if (strcmp(sub, "dump") == 0) {
+		tx_batch_begin();
+		bt_dump_raw(out, NULL);
+		tx_batch_end();
+	} else if (strcmp(sub, "auto") == 0) {
+		bt_request_pair();
+		out(NULL, "bt auto-pairing scan requested\r\n");
+	} else if (strcmp(sub, "toggle") == 0) {
+		bt_request_toggle();
+		out(NULL, "bt toggle requested\r\n");
+	} else if (strcmp(sub, "forget") == 0) {
+		bt_request_forget();
+		out(NULL, "bt saved pairing will be cleared\r\n");
+	} else {
+		out(NULL, "error: on|off|toggle|auto|forget|status|baud|ver|ping|bda|"
+			  "scan|stopscan|vis|pair|connect|start|stop|disc|raw|dump\r\n");
+	}
+}
+#endif
+
 static void cmd_help(struct cli *c, int argc, char **argv);
 
 static const struct cli_cmd cmds[] = {
@@ -750,6 +976,10 @@ static const struct cli_cmd cmds[] = {
 #endif
 #if defined(CONFIG_SP1M_AUDIO_OUT)
 	{ "codec", "[cs <reg hex> | tas <page hex> <reg hex>]", 0, 3, cmd_codec },
+#endif
+#if defined(CONFIG_SP1M_BT)
+	{ "bt", "on|off|status|baud|ver|ping|bda|scan|connect|start|stop|disc|raw|dump",
+	  1, 3, cmd_bt },
 #endif
 	{ "charge", "on|off", 1, 1, cmd_charge },
 	{ "dfu", "(reboot into the bootloader)", 0, 0, cmd_dfu },
@@ -790,6 +1020,12 @@ static void console_thread(void *a, void *b, void *c)
 			}
 			cli_input(&cli, (const char *)buf, n);
 		}
+
+#if defined(CONFIG_SP1M_BT)
+		tx_batch_begin();
+		bt_poll(out, NULL);
+		tx_batch_end();
+#endif
 
 		if (watch && (int32_t)(k_uptime_get_32() - next_watch) >= 0) {
 			next_watch = k_uptime_get_32() + 1000;

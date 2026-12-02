@@ -69,6 +69,7 @@ jobs:
           - { variant: m1, target: m1 }
           - { variant: full, target: full }
           - { variant: full-midi, target: full, midi: '1' }
+          - { variant: full-bt, target: full, bt: '1' }
     defaults:
       run:
         shell: bash
@@ -97,6 +98,7 @@ jobs:
       - name: Build ${{ matrix.variant }}
         env:
           SP1M_MIDI: ${{ matrix.midi }}
+          SP1M_BT: ${{ matrix.bt }}
           # A release run by hand: the tag does not exist yet
           SP1M_GIT: ${{ inputs.version }}
         run: sp-mix/scripts/build.sh ${{ matrix.target }}
@@ -134,7 +136,7 @@ jobs:
           TAG: ${{ inputs.version || github.ref_name }}
         run: |
           mkdir dist
-          for v in m0 m1 full full-midi; do
+          for v in m0 m1 full full-midi full-bt; do
             cp "artifacts/sp-mix-$v/zephyr.bin" "dist/sp-mix-$v.bin"
             cp "artifacts/sp-mix-$v/zephyr.elf" "dist/sp-mix-$v.elf"
           done

@@ -19,6 +19,9 @@
  * leaves alone, so going back to it keeps the mix and the scenes
  */
 #define PERSIST_MIDI_ID	0x5302
+#if defined(CONFIG_SP1M_BT)
+#define PERSIST_BT_ID	0x5303
+#endif
 
 /* Stay clear of the application above and the bootloader page below. */
 BUILD_ASSERT(FIXED_PARTITION_OFFSET(storage_partition) >=
@@ -41,6 +44,36 @@ static bool done_ok;
 K_THREAD_STACK_DEFINE(store_stack, 1536);
 static struct k_work_q store_q;
 static struct k_work store_work;
+
+#if defined(CONFIG_SP1M_BT)
+static struct bt_persist bt_pending;
+static atomic_t bt_busy;
+static struct k_work store_bt_work;
+
+static int save_bt(const struct bt_persist *p)
+{
+	if (!mounted) {
+		return -ENODEV;
+	}
+	ssize_t w = nvs_write(&fs, PERSIST_BT_ID, p, sizeof(*p));
+
+	return w < 0 ? (int)w : 0;
+}
+
+static void store_bt_work_fn(struct k_work *work)
+{
+	struct bt_persist snap;
+
+	ARG_UNUSED(work);
+
+	k_mutex_lock(&lock, K_FOREVER);
+	snap = bt_pending;
+	k_mutex_unlock(&lock);
+
+	(void)save_bt(&snap);
+	atomic_set(&bt_busy, 0);
+}
+#endif
 
 static int save(const struct persist *p)
 {
@@ -105,6 +138,9 @@ int store_init(void)
 			   K_PRIO_PREEMPT(8), NULL);
 	k_thread_name_set(&store_q.thread, "store");
 	k_work_init(&store_work, store_work_fn);
+#if defined(CONFIG_SP1M_BT)
+	k_work_init(&store_bt_work, store_bt_work_fn);
+#endif
 
 	if (!device_is_ready(dev)) {
 		return -ENODEV;
@@ -185,6 +221,11 @@ bool store_take_done(uint32_t *gen, bool *ok)
 
 bool store_busy(void)
 {
+#if defined(CONFIG_SP1M_BT)
+	if (atomic_get(&bt_busy) != 0) {
+		return true;
+	}
+#endif
 	return atomic_get(&busy) != 0;
 }
 
@@ -196,3 +237,40 @@ int store_save_now(const struct persist *p)
 
 	return save(p);
 }
+
+#if defined(CONFIG_SP1M_BT)
+bool store_bt_load(struct bt_persist *out)
+{
+	if (!mounted) {
+		return false;
+	}
+	ssize_t n = nvs_read(&fs, PERSIST_BT_ID, out, sizeof(*out));
+
+	if (n != (ssize_t)sizeof(*out) ||
+	    out->magic != BT_PERSIST_MAGIC ||
+	    out->nvram_len > BT_NVRAM_MAX) {
+		memset(out, 0, sizeof(*out));
+		return false;
+	}
+	return true;
+}
+
+void store_bt_request(const struct bt_persist *p)
+{
+	k_mutex_lock(&lock, K_FOREVER);
+	bt_pending = *p;
+	k_mutex_unlock(&lock);
+
+	atomic_set(&bt_busy, 1);
+	(void)k_work_submit_to_queue(&store_q, &store_bt_work);
+}
+
+int store_bt_save_now(const struct bt_persist *p)
+{
+	struct k_work_sync sync;
+
+	(void)k_work_flush(&store_bt_work, &sync);
+
+	return save_bt(p);
+}
+#endif

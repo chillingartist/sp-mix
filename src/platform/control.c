@@ -31,6 +31,9 @@
 #include "ctrl.h"
 #include "midi_in.h"
 #endif
+#if defined(CONFIG_SP1M_BT)
+#include "bt.h"
+#endif
 
 #define FADER_ALPHA		0.25f
 #define DEBOUNCE_SAMPLES	2
@@ -71,6 +74,9 @@ static bool hp_raw;
 static uint8_t hp_count;
 static uint32_t hp_failures;	/* jack reads failed in a row */
 static uint32_t speaker_retry_ms;
+#if defined(CONFIG_SP1M_BT)
+static bool hp_muted_by_bt;
+#endif
 #endif
 static uint32_t store_writes;
 static uint32_t store_errors;
@@ -187,16 +193,24 @@ static void flush_persist(void)
 	struct persist snap;
 	uint32_t gen;
 
-	if (!ui.dirty) {
-		return;
+	if (ui.dirty) {
+		ui_persist_snapshot(&ui, &snap, &gen);
+		if (store_save_now(&snap) == 0) {
+			ui_persist_done(&ui, gen);
+			store_writes++;
+		} else {
+			store_errors++;
+		}
 	}
-	ui_persist_snapshot(&ui, &snap, &gen);
-	if (store_save_now(&snap) == 0) {
-		ui_persist_done(&ui, gen);
-		store_writes++;
-	} else {
-		store_errors++;
+#if defined(CONFIG_SP1M_BT)
+	{
+		struct bt_persist bt_snap;
+
+		if (bt_take_persist_dirty(&bt_snap)) {
+			(void)store_bt_save_now(&bt_snap);
+		}
 	}
+#endif
 }
 
 static void wait_fn_release(void)
@@ -216,6 +230,9 @@ static void quiesce(void)
 	safety_expect(SAFETY_HB_AUDIO, false);
 #if defined(CONFIG_SP1M_AUDIO_OUT)
 	audio_shutdown();
+#endif
+#if defined(CONFIG_SP1M_BT)
+	(void)bt_power(false);
 #endif
 	inputs_shutdown();
 	safety_wdt_feed();
@@ -396,7 +413,78 @@ static void persistence(void)
 		ui_persist_snapshot(&ui, &snap, &gen);
 		store_request(&snap, gen);
 	}
+#if defined(CONFIG_SP1M_BT)
+	if (!store_busy() && writes_allowed()) {
+		struct bt_persist bt_snap;
+
+		if (bt_take_persist_dirty(&bt_snap)) {
+			store_bt_request(&bt_snap);
+		}
+	}
+#endif
 }
+
+#if defined(CONFIG_SP1M_BT)
+#define BT_COMBO_MASK		(BTN_BIT(BTN_VOL_UP) | BTN_BIT(BTN_VOL_DOWN))
+#define BT_HOLD_TOGGLE_MS	300u
+#define BT_HOLD_PAIR_MS		1800u
+
+/*
+ * Stock Stem Player gesture: hold VOL+ and VOL- together.
+ *   Short hold (0.3..1.8 s, on release): toggle BT (reconnect saved peer, or pair).
+ *   Long hold (>= 1.8 s): force new-device pairing scan immediately.
+ */
+static void bt_button_tick(uint32_t buttons, uint32_t now)
+{
+	static bool holding;
+	static bool pair_fired;
+	static uint32_t down_ms;
+	bool both = (buttons & BT_COMBO_MASK) == BT_COMBO_MASK;
+
+	if (both) {
+		if (!holding) {
+			holding = true;
+			pair_fired = false;
+			down_ms = now;
+		} else if (!pair_fired && (now - down_ms) >= BT_HOLD_PAIR_MS) {
+			pair_fired = true;
+			bt_request_pair();
+		}
+	} else if (holding) {
+		uint32_t held = now - down_ms;
+
+		holding = false;
+		if (!pair_fired && held >= BT_HOLD_TOGGLE_MS) {
+			bt_request_toggle();
+		}
+	}
+}
+
+static void bt_overlay_leds(uint8_t led[LEDS_COUNT], uint32_t now)
+{
+	enum bt_state st = bt_get_state();
+	uint32_t cue = bt_cue_until_ms();
+
+	if (st == BT_STATE_PAIRING) {
+		uint32_t idx = (now / 120u) & 3u;
+
+		for (int i = 4; i < 8; i++) {
+			led[i] = (i == (int)(4u + idx)) ? 200 : 15;
+		}
+	} else if (st == BT_STATE_RECONNECTING || st == BT_STATE_CONNECTING) {
+		uint8_t v = ((now / 350u) & 1u) ? 160 : 10;
+
+		led[6] = v;
+		led[7] = v;
+	} else if (cue != 0 && (int32_t)(cue - now) > 0) {
+		uint8_t v = ((now / 150u) & 1u) ? 220 : 30;
+
+		for (int i = 4; i < 8; i++) {
+			led[i] = v;
+		}
+	}
+}
+#endif
 
 #if defined(CONFIG_SP1M_AUDIO_OUT)
 /*
@@ -547,6 +635,9 @@ FUNC_NORETURN void control_run(const struct persist *loaded)
 #else
 		ui_tick(&ui, &in, &out);
 #endif
+#if defined(CONFIG_SP1M_BT)
+		bt_button_tick(in.buttons, in.now_ms);
+#endif
 
 		stall_stage(STALL_STAGE_MIX);
 #if defined(CONFIG_SP1M_AUDIO_OUT)
@@ -559,6 +650,17 @@ FUNC_NORETURN void control_run(const struct persist *loaded)
 			bool jack_ok = codec_jack_usable();
 			bool want = speaker_forced ||
 				    ((hp_known || !jack_ok) && out.speaker_on);
+#if defined(CONFIG_SP1M_BT)
+			bool bt_on = bt_audio_connected();
+
+			if (bt_on != hp_muted_by_bt) {
+				codec_headphones_mute(bt_on);
+				hp_muted_by_bt = bt_on;
+			}
+			if (!speaker_forced && bt_on) {
+				want = false;
+			}
+#endif
 
 			if (want != speaker_on &&
 			    (int32_t)(in.now_ms - speaker_retry_ms) >= 0) {
@@ -573,6 +675,9 @@ FUNC_NORETURN void control_run(const struct persist *loaded)
 		speaker_on = out.speaker_on;
 #endif
 		stall_stage(STALL_STAGE_LEDS);
+#if defined(CONFIG_SP1M_BT)
+		bt_overlay_leds(out.led, in.now_ms);
+#endif
 		leds_set(out.led);
 
 		stall_stage(STALL_STAGE_CMDS);

@@ -57,7 +57,11 @@ int test_checks;
 	X(test_ctrl_mixer_unchanged)		\
 	X(test_ctrl_onoff_buttons)		\
 	X(test_ctrl_play_key_sag)		\
-	X(test_ctrl_saved_settings)
+	X(test_ctrl_saved_settings)		\
+	X(test_wiced_hci_encode_and_parse)	\
+	X(test_wiced_hci_truncation)		\
+	X(test_wiced_hci_safety_filter)		\
+	X(test_wiced_hci_helpers)
 
 #define DECLARE(fn) void fn(void);
 TESTS(DECLARE)

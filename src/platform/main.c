@@ -25,6 +25,9 @@
 #if defined(CONFIG_SP1M_CDC)
 #include "console.h"
 #endif
+#if defined(CONFIG_SP1M_BT)
+#include "bt.h"
+#endif
 
 /* Turned on by FUNCTION, the watchdog, a soft reset (update, reboot) or a
  * CPU lockup recovery.
@@ -67,6 +70,9 @@ int main(void)
 #endif
 #if defined(CONFIG_SP1M_CDC)
 	(void)console_init();
+#endif
+#if defined(CONFIG_SP1M_BT)
+	(void)bt_init();
 #endif
 #if defined(CONFIG_SP1M_AUDIO_OUT)
 	(void)audio_init();

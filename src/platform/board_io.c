@@ -123,6 +123,11 @@ void board_tas_reset(bool assert)
 	gpio_pin_set_dt(&tas_rst, assert);
 }
 
+void board_bt_reset(bool assert)
+{
+	gpio_pin_set_dt(&bt_rst, assert);
+}
+
 /* Both codec resets are active low and the oscillator enable active high:
  * all three pins low means codecs in reset, oscillator off.
  */

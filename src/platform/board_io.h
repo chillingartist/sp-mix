@@ -16,6 +16,7 @@ int board_io_init(void);
 void board_osc_enable(bool on);
 void board_cs42_reset(bool assert);
 void board_tas_reset(bool assert);
+void board_bt_reset(bool assert);
 
 /*
  * Both codecs into reset and the oscillator off right now, by register

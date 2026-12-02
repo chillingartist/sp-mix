@@ -49,6 +49,18 @@ config SP1M_MIDI_CHANNEL
 	range 1 16
 	default 1
 
+config SP1M_BT
+	bool "Bluetooth module UART probe and control (CYBT-353027)"
+	depends on SP1M_CDC
+	select RING_BUFFER
+	select UART_USE_RUNTIME_CONFIGURE
+	help
+	  Enables UART0 and the 'bt' console command to release the SP-1's
+	  onboard CYBT-353027-02 Bluetooth module from reset and exchange
+	  non-destructive WICED HCI-Control commands (version, BD_ADDR,
+	  inquiry, A2DP connect/start/stop). Never writes module flash.
+	  docs/BLUETOOTH.md.
+
 config SP1M_AUDIO_OUT
 	bool "Audio output: codecs, I2S, mixer, ASRC"
 	default y

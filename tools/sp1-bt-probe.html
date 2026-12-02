@@ -1,0 +1,586 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SP-Mix 蓝牙探测控制台</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
+  <div class="max-w-5xl mx-auto p-3 sm:p-5 space-y-4 min-w-0">
+
+    <!-- Header & Connection Bar -->
+    <header class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 flex flex-col gap-3">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="min-w-0">
+          <div class="flex items-center gap-2 flex-wrap">
+            <h1 class="text-base sm:text-lg font-semibold tracking-tight">SP-Mix 蓝牙探测控制台</h1>
+            <span id="connBadge" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-[var(--secondary)] text-[var(--muted-foreground)] border border-[var(--border)]">
+              <span id="connDot" class="w-2 h-2 rounded-full bg-[var(--muted-foreground)]"></span>
+              <span id="connText">未连接</span>
+            </span>
+          </div>
+          <p class="text-xs text-[var(--muted-foreground)] mt-1">
+            CYBT-353027-02 非破坏性 WICED HCI 探测 · 仅读/控，禁止刷写模块 Flash
+          </p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <button id="btnConnect" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 transition cursor-pointer">
+            连接 SP-1 (WebSerial)
+          </button>
+          <button id="btnConnectAll" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] hover:opacity-90 transition cursor-pointer" title="当 VID/PID 与默认不同时显示全部串口">
+            全部串口
+          </button>
+          <button id="btnDemo" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] hover:opacity-90 transition cursor-pointer">
+            模拟演练
+          </button>
+          <button id="btnDisconnect" class="hidden px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border)] text-[var(--error)] hover:opacity-90 transition cursor-pointer">
+            断开连接
+          </button>
+        </div>
+      </div>
+
+      <div id="serialWarn" class="hidden text-xs rounded-lg p-2.5 border border-[var(--warning)] text-[var(--foreground)] bg-[var(--background)]">
+        当前浏览器或内嵌预览窗口限制了 WebSerial API。你可以先点「模拟演练」体验界面，或用 Chrome / Edge 直接打开本地 <code class="font-mono text-[var(--code-foreground)]">tools/sp1-bt-probe.html</code> 连接实机。
+      </div>
+    </header>
+
+    <!-- Status Summary Strip -->
+    <section class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3 min-w-0">
+        <div class="text-xs text-[var(--muted-foreground)]">模块电源 / 波特率</div>
+        <div id="stPower" class="font-mono text-sm font-semibold mt-1 truncate">OFF · 115200</div>
+      </div>
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3 min-w-0">
+        <div class="text-xs text-[var(--muted-foreground)]">本机 BD_ADDR</div>
+        <div id="stBda" class="font-mono text-sm font-semibold mt-1 truncate">--:--:--:--:--:--</div>
+      </div>
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3 min-w-0">
+        <div class="text-xs text-[var(--muted-foreground)]">SDK / A2DP 能力</div>
+        <div id="stCap" class="font-mono text-sm font-semibold mt-1 truncate">待探测</div>
+      </div>
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3 min-w-0">
+        <div class="text-xs text-[var(--muted-foreground)]">A2DP 音频流</div>
+        <div id="stAudio" class="font-mono text-sm font-semibold mt-1 truncate">空闲 (0x0000)</div>
+      </div>
+    </section>
+
+    <!-- Main 2-Column Workspace -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+
+      <!-- Left Column: Guided Probe & Audio Controls -->
+      <div class="lg:col-span-5 space-y-4 min-w-0">
+
+        <!-- Step 1: Power & Auto Probe -->
+        <section class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="text-sm font-semibold">1. 模块探测与波特率</h2>
+            <button id="btnAutoProbe" disabled class="px-2.5 py-1 rounded-lg text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)] disabled:opacity-40 cursor-pointer">
+              一键自动探测
+            </button>
+          </div>
+
+          <div class="flex flex-wrap gap-1.5">
+            <button data-cmd="bt on" class="cmd-btn px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] disabled:opacity-40 cursor-pointer">bt on</button>
+            <button data-cmd="bt off" class="cmd-btn px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] disabled:opacity-40 cursor-pointer">bt off</button>
+            <button data-cmd="bt ver" class="cmd-btn px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] disabled:opacity-40 cursor-pointer">bt ver</button>
+            <button data-cmd="bt bda" class="cmd-btn px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] disabled:opacity-40 cursor-pointer">bt bda</button>
+            <button data-cmd="bt ping" class="cmd-btn px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] disabled:opacity-40 cursor-pointer">bt ping</button>
+            <button data-cmd="bt status" class="cmd-btn px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] disabled:opacity-40 cursor-pointer">bt status</button>
+            <button data-cmd="bt dump" class="cmd-btn px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] disabled:opacity-40 cursor-pointer">bt dump</button>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[var(--border)]">
+            <span class="text-xs text-[var(--muted-foreground)] mr-1">波特率:</span>
+            <button data-baud="115200" class="baud-btn px-2 py-1 rounded text-xs font-mono bg-[var(--background)] border border-[var(--border)] disabled:opacity-40 cursor-pointer">115200</button>
+            <button data-baud="460800" class="baud-btn px-2 py-1 rounded text-xs font-mono bg-[var(--background)] border border-[var(--border)] disabled:opacity-40 cursor-pointer">460800</button>
+            <button data-baud="921600" class="baud-btn px-2 py-1 rounded text-xs font-mono bg-[var(--background)] border border-[var(--border)] disabled:opacity-40 cursor-pointer">921600</button>
+            <button data-baud="1000000" class="baud-btn px-2 py-1 rounded text-xs font-mono bg-[var(--background)] border border-[var(--border)] disabled:opacity-40 cursor-pointer">1000000</button>
+          </div>
+
+          <div id="groupsBox" class="hidden pt-2 border-t border-[var(--border)] space-y-1.5">
+            <div class="text-xs text-[var(--muted-foreground)]">固件报告支持的 WICED Groups:</div>
+            <div id="groupsList" class="flex flex-wrap gap-1.5"></div>
+          </div>
+        </section>
+
+        <!-- Step 2: Scan & Connect -->
+        <section class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="text-sm font-semibold">2. 扫描与连接蓝牙耳机</h2>
+            <div class="flex gap-1.5">
+              <button data-cmd="bt scan" class="cmd-btn px-2.5 py-1 rounded-lg text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)] disabled:opacity-40 cursor-pointer">开始扫描</button>
+              <button data-cmd="bt stopscan" class="cmd-btn px-2.5 py-1 rounded-lg text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] disabled:opacity-40 cursor-pointer">停止</button>
+            </div>
+          </div>
+
+          <!-- Manual BDA Connect -->
+          <div class="flex flex-wrap gap-1.5">
+            <input id="bdaInput" type="text" placeholder="AA:BB:CC:DD:EE:FF" class="flex-1 min-w-[150px] px-2.5 py-1.5 rounded-lg text-xs font-mono bg-[var(--background)] border border-[var(--border)] text-[var(--foreground)] placeholder:text-[var(--placeholder)]" />
+            <select id="routeSelect" class="px-2 py-1.5 rounded-lg text-xs bg-[var(--background)] border border-[var(--border)] text-[var(--foreground)]">
+              <option value="i2s">I2S (混音)</option>
+              <option value="sine">Sine (测试音)</option>
+              <option value="uart">UART</option>
+            </select>
+            <button id="btnManualConnect" disabled class="px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] disabled:opacity-40 cursor-pointer">
+              连接
+            </button>
+          </div>
+
+          <!-- Discovered Devices -->
+          <div id="deviceList" class="space-y-2 max-h-48 overflow-y-auto">
+            <div class="text-xs text-[var(--muted-foreground)] py-3 text-center border border-dashed border-[var(--border)] rounded-lg">
+              让耳机进入配对模式后点击「开始扫描」，发现的设备会显示在这里
+            </div>
+          </div>
+        </section>
+
+        <!-- Step 3: A2DP Stream Control -->
+        <section class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+          <h2 class="text-sm font-semibold">3. A2DP 立体声流控制</h2>
+          <div class="flex flex-wrap gap-1.5">
+            <button data-cmd="bt start 48" class="cmd-btn px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)] disabled:opacity-40 cursor-pointer">开始推流 48kHz</button>
+            <button data-cmd="bt start 44" class="cmd-btn px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] disabled:opacity-40 cursor-pointer">44.1kHz</button>
+            <button data-cmd="bt stop" class="cmd-btn px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] disabled:opacity-40 cursor-pointer">停止推流</button>
+            <button data-cmd="bt disc" class="cmd-btn px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border)] text-[var(--error)] disabled:opacity-40 cursor-pointer">断开耳机</button>
+          </div>
+          <div class="flex flex-wrap gap-1.5 pt-2 border-t border-[var(--border)]">
+            <button data-cmd="bt vis 1 1" class="cmd-btn px-2 py-1 rounded text-xs bg-[var(--background)] border border-[var(--border)] disabled:opacity-40 cursor-pointer">开启可发现</button>
+            <button data-cmd="bt pair 1" class="cmd-btn px-2 py-1 rounded text-xs bg-[var(--background)] border border-[var(--border)] disabled:opacity-40 cursor-pointer">允许配对</button>
+            <button data-cmd="status" class="cmd-btn px-2 py-1 rounded text-xs bg-[var(--background)] border border-[var(--border)] disabled:opacity-40 cursor-pointer">SP-1 status</button>
+            <button data-cmd="dfu" class="cmd-btn px-2 py-1 rounded text-xs bg-[var(--background)] border border-[var(--border)] text-[var(--warning)] disabled:opacity-40 cursor-pointer" title="重启进入 Solderless 刷机模式">进入 DFU</button>
+          </div>
+        </section>
+      </div>
+
+      <!-- Right Column: Live Console & Log Export -->
+      <section class="lg:col-span-7 bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 flex flex-col min-w-0">
+        <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[var(--border)]">
+          <div class="flex items-center gap-2">
+            <h2 class="text-sm font-semibold">串口实时日志</h2>
+            <span id="rxCounter" class="text-xs font-mono text-[var(--muted-foreground)]">0 lines</span>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button id="btnCopyLog" class="px-2.5 py-1 rounded-lg text-xs bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] hover:opacity-90 cursor-pointer">
+              复制全部日志
+            </button>
+            <button id="btnClearLog" class="px-2.5 py-1 rounded-lg text-xs bg-[var(--background)] border border-[var(--border)] text-[var(--muted-foreground)] hover:opacity-90 cursor-pointer">
+              清空
+            </button>
+          </div>
+        </div>
+
+        <pre id="terminal" class="flex-1 min-h-[340px] max-h-[520px] overflow-y-auto font-mono text-xs leading-relaxed p-3 my-2.5 rounded-lg bg-[var(--background)] border border-[var(--border)] whitespace-pre-wrap break-all"></pre>
+
+        <form id="cmdForm" class="flex gap-2">
+          <input id="cmdInput" type="text" autocomplete="off" placeholder="输入任意 SP-Mix 串口命令（如 bt ver / bt raw 1902ff0000 / help）..." class="flex-1 min-w-0 px-3 py-2 rounded-lg text-xs font-mono bg-[var(--background)] border border-[var(--border)] text-[var(--foreground)] placeholder:text-[var(--placeholder)]" disabled />
+          <button id="btnSend" type="submit" disabled class="px-4 py-2 rounded-lg text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)] disabled:opacity-40 cursor-pointer">
+            发送
+          </button>
+        </form>
+      </section>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      const $ = (id) => document.getElementById(id);
+
+      let port = null;
+      let reader = null;
+      let writer = null;
+      let connected = false;
+      let demoMode = false;
+      let lineBuf = "";
+      let logLines = [];
+      let foundDevices = new Map();
+      let probeBusy = false;
+
+      // Simulator state
+      const sim = {
+        powered: false,
+        baud: 115200,
+        targetBaud: 115200,
+        connected: false,
+        streaming: false,
+        handle: 0x0001,
+      };
+
+      const hasSerial = "serial" in navigator;
+      if (!hasSerial) {
+        $("serialWarn").classList.remove("hidden");
+      }
+
+      function nowTag() {
+        const d = new Date();
+        return d.toTimeString().slice(0, 8);
+      }
+
+      function appendLog(text, kind = "rx") {
+        const line = `[${nowTag()}] ${text}`;
+        logLines.push(line);
+        if (logLines.length > 1000) logLines.shift();
+
+        const span = document.createElement("div");
+        span.textContent = line;
+        if (kind === "tx") span.className = "text-[var(--link)]";
+        else if (kind === "evt") span.className = "text-[var(--success)]";
+        else if (kind === "err") span.className = "text-[var(--error)]";
+        else if (kind === "sys") span.className = "text-[var(--muted-foreground)]";
+        $("terminal").appendChild(span);
+        $("terminal").scrollTop = $("terminal").scrollHeight;
+        $("rxCounter").textContent = `${logLines.length} lines`;
+      }
+
+      function setConnected(isConn, label) {
+        connected = isConn;
+        $("connText").textContent = label;
+        $("connDot").className = "w-2 h-2 rounded-full " + (isConn ? "bg-[var(--success)]" : "bg-[var(--muted-foreground)]");
+        $("btnDisconnect").classList.toggle("hidden", !isConn);
+        $("btnConnect").classList.toggle("hidden", isConn);
+        $("btnConnectAll").classList.toggle("hidden", isConn);
+        $("btnDemo").classList.toggle("hidden", isConn);
+
+        document.querySelectorAll(".cmd-btn, .baud-btn").forEach((b) => (b.disabled = !isConn));
+        $("btnAutoProbe").disabled = !isConn;
+        $("btnManualConnect").disabled = !isConn;
+        $("cmdInput").disabled = !isConn;
+        $("btnSend").disabled = !isConn;
+        renderDevices();
+      }
+
+      function renderDevices() {
+        const list = $("deviceList");
+        if (foundDevices.size === 0) {
+          list.innerHTML = `<div class="text-xs text-[var(--muted-foreground)] py-3 text-center border border-dashed border-[var(--border)] rounded-lg">让耳机进入配对模式后点击「开始扫描」，发现的设备会显示在这里</div>`;
+          return;
+        }
+        list.innerHTML = "";
+        for (const dev of foundDevices.values()) {
+          const card = document.createElement("div");
+          card.className = "p-2.5 rounded-lg bg-[var(--background)] border border-[var(--border)] flex flex-wrap items-center justify-between gap-2";
+          card.innerHTML = `
+            <div class="min-w-0">
+              <div class="text-xs font-semibold truncate">${escapeHtml(dev.name || "(未命名设备)")}</div>
+              <div class="text-xs font-mono text-[var(--muted-foreground)]">${dev.bda} · RSSI ${dev.rssi} dBm</div>
+            </div>
+            <div class="flex gap-1.5">
+              <button data-bda="${dev.bda}" data-route="i2s" class="dev-conn px-2 py-1 rounded text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)] disabled:opacity-40 cursor-pointer" ${connected ? "" : "disabled"}>连 I2S</button>
+              <button data-bda="${dev.bda}" data-route="sine" class="dev-conn px-2 py-1 rounded text-xs bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] disabled:opacity-40 cursor-pointer" ${connected ? "" : "disabled"}>测试音</button>
+            </div>
+          `;
+          list.appendChild(card);
+        }
+        list.querySelectorAll(".dev-conn").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            const bda = btn.dataset.bda;
+            const route = btn.dataset.route;
+            $("bdaInput").value = bda;
+            await sendCmd("bt stopscan");
+            await sleep(120);
+            await sendCmd(`bt connect ${bda} ${route}`);
+          });
+        });
+      }
+
+      function escapeHtml(s) {
+        return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+      }
+
+      function parseLine(raw) {
+        const line = raw.trim();
+        if (!line) return;
+
+        let kind = "rx";
+        if (line.startsWith("[bt]")) kind = "evt";
+        else if (line.startsWith("error:")) kind = "err";
+        appendLog(line, kind);
+
+        // Parse bt status
+        const mStatus = line.match(/^bt (on|off)(?:\(([^)]+)\))? baud=(\d+) tx=(\d+) rx=(\d+) drops=(\d+) frames=(\d+) junk=(\d+) audio=(\w+)\((0x[0-9a-fA-F]+)\)/);
+        if (mStatus) {
+          const stLabel = mStatus[2] ? `${mStatus[1].toUpperCase()}(${mStatus[2]})` : mStatus[1].toUpperCase();
+          $("stPower").textContent = `${stLabel} · ${mStatus[3]}`;
+          $("stAudio").textContent = `${mStatus[9] === "conn" ? "已连接" : "空闲"} (${mStatus[10]})`;
+        }
+
+        // Parse LOCAL_BDA
+        const mBda = line.match(/^\[bt\] LOCAL_BDA raw=([0-9a-f:]+) rev=([0-9a-f:]+)/i);
+        if (mBda) {
+          $("stBda").textContent = mBda[2].toUpperCase();
+        }
+
+        // Parse VERSION
+        const mVer = line.match(/^\[bt\] VERSION sdk=([0-9.]+) chip=(0x[0-9a-f]+) groups:(.*)$/i);
+        if (mVer) {
+          const groups = mVer[3].trim().split(/\s+/).filter(Boolean);
+          const hasSrc = groups.some((g) => g.includes("AUDIO_SRC") || g.includes("0x05"));
+          const hasSink = groups.some((g) => g.includes("AUDIO_SINK") || g.includes("0x14"));
+          $("stCap").textContent = `SDK ${mVer[1]} · ${hasSrc ? "支持 A2DP源" : hasSink ? "仅 Sink" : "未知音频"}`;
+          $("groupsBox").classList.remove("hidden");
+          const gl = $("groupsList");
+          gl.innerHTML = "";
+          for (const g of groups) {
+            const chip = document.createElement("span");
+            const highlight = g.includes("AUDIO_SRC");
+            chip.className = "px-2 py-0.5 rounded font-mono text-xs border " +
+              (highlight ? "border-[var(--success)] text-[var(--success)] bg-[var(--background)] font-semibold"
+                         : "border-[var(--border)] text-[var(--muted-foreground)] bg-[var(--background)]");
+            chip.textContent = g;
+            gl.appendChild(chip);
+          }
+        }
+
+        // Parse FOUND
+        const mFound = line.match(/^\[bt\] FOUND ([0-9a-f:]+) rssi=(-?\d+) cod=(0x[0-9a-f]+)(?: name=(.*))?$/i);
+        if (mFound) {
+          const bda = mFound[1].toUpperCase();
+          foundDevices.set(bda, { bda, rssi: mFound[2], cod: mFound[3], name: (mFound[4] || "").trim() });
+          renderDevices();
+        }
+
+        // Parse AUDIO events
+        const mConn = line.match(/^\[bt\] AUDIO_CONNECTED handle=(0x[0-9a-f]+)/i);
+        if (mConn) $("stAudio").textContent = `已连接 (${mConn[1]})`;
+        if (line.startsWith("[bt] AUDIO_STARTED")) $("stAudio").textContent = "正在推流 (A2DP)";
+        if (line.startsWith("[bt] AUDIO_STOPPED")) $("stAudio").textContent = "已暂停";
+        if (line.startsWith("[bt] AUDIO_DISCONNECTED")) $("stAudio").textContent = "空闲 (0x0000)";
+      }
+
+      async function connectSerial(filterSp1) {
+        if (!hasSerial) {
+          $("serialWarn").classList.remove("hidden");
+          return;
+        }
+        try {
+          const opts = filterSp1 ? { filters: [{ usbVendorId: 0x1209, usbProductId: 0x0001 }] } : {};
+          port = await navigator.serial.requestPort(opts);
+          await port.open({ baudRate: 115200 });
+          await port.setSignals({ dataTerminalReady: true, requestToSend: true });
+          writer = port.writable.getWriter();
+          demoMode = false;
+          setConnected(true, "已连接 SP-1");
+          appendLog("WebSerial 已连接 (DTR=1)", "sys");
+          readLoop();
+          await sleep(150);
+          await sendCmd("bt status");
+        } catch (err) {
+          appendLog(`连接取消或失败: ${err.message}`, "err");
+        }
+      }
+
+      async function readLoop() {
+        const decoder = new TextDecoder();
+        reader = port.readable.getReader();
+        try {
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            if (value) {
+              lineBuf += decoder.decode(value, { stream: true });
+              let idx;
+              while ((idx = lineBuf.indexOf("\n")) >= 0) {
+                const line = lineBuf.slice(0, idx).replace(/\r$/, "");
+                lineBuf = lineBuf.slice(idx + 1);
+                parseLine(line);
+              }
+            }
+          }
+        } catch (err) {
+          if (connected) appendLog(`串口读取中断: ${err.message}`, "err");
+        } finally {
+          try { reader.releaseLock(); } catch {}
+          reader = null;
+          if (connected && !demoMode) await disconnect();
+        }
+      }
+
+      async function disconnect() {
+        const wasDemo = demoMode;
+        demoMode = false;
+        setConnected(false, "未连接");
+        if (!wasDemo) {
+          try { if (reader) await reader.cancel(); } catch {}
+          try { if (writer) writer.releaseLock(); } catch {}
+          try { if (port) await port.close(); } catch {}
+          port = null; writer = null; reader = null;
+        }
+        appendLog("已断开连接", "sys");
+      }
+
+      function sleep(ms) {
+        return new Promise((r) => setTimeout(r, ms));
+      }
+
+      async function sendCmd(cmd) {
+        if (!connected) return;
+        appendLog(`> ${cmd}`, "tx");
+        if (demoMode) {
+          handleDemoCmd(cmd);
+          return;
+        }
+        try {
+          await writer.write(new TextEncoder().encode(cmd + "\r\n"));
+        } catch (err) {
+          appendLog(`发送失败: ${err.message}`, "err");
+        }
+      }
+
+      // Built-in simulator so user can test UI before flashing
+      function handleDemoCmd(cmd) {
+        const parts = cmd.trim().split(/\s+/);
+        if (parts[0] === "status") {
+          setTimeout(() => parseLine("fw bt-probe-demo  usb=active  i2s=48000Hz  cpu=62%"), 60);
+          return;
+        }
+        if (parts[0] !== "bt") {
+          setTimeout(() => parseLine("error: demo mode supports 'bt ...' and 'status'"), 50);
+          return;
+        }
+        const sub = parts[1];
+        if (sub === "on") {
+          sim.powered = true;
+          setTimeout(() => parseLine("bt on (reset released; waiting for events)"), 40);
+          setTimeout(() => parseLine("[bt] DEVICE_STARTED"), 180);
+        } else if (sub === "off") {
+          sim.powered = false; sim.connected = false; sim.streaming = false;
+          setTimeout(() => parseLine("bt off (held in reset)"), 40);
+        } else if (sub === "baud" && parts[2]) {
+          sim.baud = Number(parts[2]) || 115200;
+          setTimeout(() => parseLine(`bt baud ${sim.baud}`), 40);
+        } else if (sub === "status") {
+          setTimeout(() => parseLine(`bt ${sim.powered ? "on" : "off"} baud=${sim.baud} tx=15 rx=64 drops=0 frames=4 junk=0 audio=${sim.connected ? "conn" : "idle"}(0x000${sim.connected ? 1 : 0})`), 40);
+        } else if (!sim.powered) {
+          setTimeout(() => parseLine("error: bt is off (run 'bt on' first)"), 40);
+        } else if (sub === "ver") {
+          setTimeout(() => parseLine("bt ver sent"), 30);
+          setTimeout(() => parseLine("[bt] VERSION sdk=6.4.0.12 chip=0x00020706 groups: GATT(0x02) AUDIO_SRC(0x05) AVRC_TG(0x07) AVRC_CT(0x11)"), 120);
+        } else if (sub === "bda") {
+          setTimeout(() => parseLine("bt bda sent"), 30);
+          setTimeout(() => parseLine("[bt] LOCAL_BDA raw=55:44:33:22:11:20 rev=20:11:22:33:44:55"), 100);
+        } else if (sub === "ping") {
+          setTimeout(() => parseLine("bt ping sent"), 30);
+          setTimeout(() => parseLine("[bt] PING_REPLY(0xff01) len=4: 53 50 31 4d"), 90);
+        } else if (sub === "scan") {
+          setTimeout(() => parseLine("bt scan sent"), 30);
+          setTimeout(() => parseLine("[bt] FOUND AA:BB:CC:11:22:33 rssi=-48 cod=0x240404 name=Sony WH-1000XM5"), 350);
+          setTimeout(() => parseLine("[bt] FOUND 44:55:66:77:88:99 rssi=-61 cod=0x240418 name=AirPods Pro"), 750);
+        } else if (sub === "stopscan") {
+          setTimeout(() => parseLine("bt stopscan sent"), 30);
+          setTimeout(() => parseLine("[bt] INQUIRY_COMPLETE"), 100);
+        } else if (sub === "connect") {
+          sim.connected = true;
+          setTimeout(() => parseLine("bt connect sent"), 30);
+          setTimeout(() => parseLine("[bt] AUDIO_CMD_STATUS: SUCCESS (0x00)"), 120);
+          setTimeout(() => parseLine("[bt] AUDIO_CONNECTED handle=0x0001 raw=33 22 11 cc bb aa 00 01 00"), 450);
+        } else if (sub === "start") {
+          sim.streaming = true;
+          setTimeout(() => parseLine("bt start sent"), 30);
+          setTimeout(() => parseLine("[bt] AUDIO_STARTED raw=01 00"), 150);
+        } else if (sub === "stop") {
+          sim.streaming = false;
+          setTimeout(() => parseLine("bt stop sent"), 30);
+          setTimeout(() => parseLine("[bt] AUDIO_STOPPED raw=01 00"), 120);
+        } else if (sub === "disc") {
+          sim.connected = false; sim.streaming = false;
+          setTimeout(() => parseLine("bt disc sent"), 30);
+          setTimeout(() => parseLine("[bt] AUDIO_DISCONNECTED raw=01 00"), 150);
+        } else if (sub === "raw") {
+          const hex = (parts[2] || "").toLowerCase();
+          if (hex.startsWith("01ceff") || hex.startsWith("014cfc") || hex.startsWith("014efc") || hex.startsWith("012efc")) {
+            setTimeout(() => parseLine("error: blocked (flash/NVRAM write or vendor download command)"), 30);
+          } else {
+            setTimeout(() => parseLine("bt raw sent"), 30);
+          }
+        } else if (sub === "dump") {
+          setTimeout(() => parseLine("bt raw (16 bytes):\n  00: 19 05 00 00 00 19 02 ff 0d 00 06 04 00 0c 00 06"), 40);
+        }
+      }
+
+      // Wire up UI events
+      $("btnConnect").addEventListener("click", () => connectSerial(true));
+      $("btnConnectAll").addEventListener("click", () => connectSerial(false));
+      $("btnDisconnect").addEventListener("click", disconnect);
+      $("btnDemo").addEventListener("click", () => {
+        demoMode = true;
+        foundDevices.clear();
+        setConnected(true, "模拟演练模式");
+        appendLog("已进入模拟演练模式（可体验自动探测、扫描连接与推流流程）", "sys");
+      });
+
+      document.querySelectorAll(".cmd-btn").forEach((b) => {
+        b.addEventListener("click", () => sendCmd(b.dataset.cmd));
+      });
+
+      document.querySelectorAll(".baud-btn").forEach((b) => {
+        b.addEventListener("click", async () => {
+          await sendCmd(`bt baud ${b.dataset.baud}`);
+          await sleep(100);
+          await sendCmd("bt on");
+        });
+      });
+
+      $("btnAutoProbe").addEventListener("click", async () => {
+        if (probeBusy || !connected) return;
+        probeBusy = true;
+        $("btnAutoProbe").disabled = true;
+        appendLog("--- 开始自动探测 (115200 -> 1000000 -> 921600) ---", "sys");
+        const bauds = demoMode ? [115200] : [115200, 1000000, 921600];
+        for (const b of bauds) {
+          if (!connected) break;
+          await sendCmd(`bt baud ${b}`);
+          await sleep(100);
+          await sendCmd("bt on");
+          await sleep(450);
+          await sendCmd("bt ver");
+          await sleep(250);
+          await sendCmd("bt bda");
+          await sleep(250);
+          await sendCmd("bt status");
+          await sleep(250);
+          if ($("stCap").textContent !== "待探测") {
+            appendLog(`--- 已在 ${b} bps 收到有效固件响应，探测结束 ---`, "sys");
+            break;
+          }
+        }
+        probeBusy = false;
+        if (connected) $("btnAutoProbe").disabled = false;
+      });
+
+      $("btnManualConnect").addEventListener("click", () => {
+        const bda = $("bdaInput").value.trim();
+        const route = $("routeSelect").value;
+        if (!bda) {
+          appendLog("请先输入或从扫描列表选择设备 BD_ADDR", "err");
+          return;
+        }
+        sendCmd(`bt connect ${bda} ${route}`);
+      });
+
+      $("cmdForm").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const cmd = $("cmdInput").value.trim();
+        if (!cmd || !connected) return;
+        $("cmdInput").value = "";
+        await sendCmd(cmd);
+      });
+
+      $("btnCopyLog").addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(logLines.join("\n"));
+          appendLog("已复制全部日志到剪贴板", "sys");
+        } catch {
+          appendLog("浏览器阻止了剪贴板访问，请直接在上方日志区全选复制", "err");
+        }
+      });
+
+      $("btnClearLog").addEventListener("click", () => {
+        logLines = [];
+        $("terminal").innerHTML = "";
+        $("rxCounter").textContent = "0 lines";
+      });
+    })();
+  </script>
+</body>
+</html>

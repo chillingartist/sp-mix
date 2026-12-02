@@ -30,4 +30,23 @@ bool store_busy(void);
 /* Synchronous write, for the power-off path. */
 int store_save_now(const struct persist *p);
 
+#if defined(CONFIG_SP1M_BT)
+#define BT_PERSIST_MAGIC	0xB7u
+#define BT_NVRAM_MAX		256u
+
+struct bt_persist {
+	uint8_t magic;
+	uint8_t enabled;		/* 1 = auto-enable and reconnect at boot */
+	uint8_t has_peer;		/* 1 = peer_bda_le is valid */
+	uint8_t reserved;
+	uint8_t peer_bda_le[6];		/* wire order (LSB first) */
+	uint16_t nvram_len;		/* bytes valid in nvram[] */
+	uint8_t nvram[BT_NVRAM_MAX];	/* module NVRAM_DATA chunk (id + keys) */
+};
+
+bool store_bt_load(struct bt_persist *out);
+void store_bt_request(const struct bt_persist *p);
+int store_bt_save_now(const struct bt_persist *p);
+#endif
+
 #endif /* SP1M_STORE_H_ */

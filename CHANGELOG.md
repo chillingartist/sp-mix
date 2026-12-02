@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-01
+
+**Bluetooth stereo audio output (A2DP) is now supported** in `sp-mix-full-bt.bin`. `sp-mix-full.bin` (mixer without Bluetooth or MIDI) and `sp-mix-full-midi.bin` (mixer + USB MIDI / controller mode) remain unchanged. Existing scenes and mixer settings carry over; Bluetooth pairing data is saved in its own NVS record (`0x5303`), so flashing an older release back keeps your mix and scenes.
+
+### Added
+
+- **Bluetooth stereo audio output (`SP1M_BT=1`, `sp-mix-full-bt.bin`):** drives the SP-1's onboard Infineon CYBT-353027-02 module running its **stock factory firmware** over UART0 (WICED HCI-Control) and the shared 48 kHz I2S bus. Never writes or erases the Bluetooth module's flash.
+- **Standalone pairing & auto-reconnect:** hold **VOL+ and VOL−** together for 0.3–1.8 s to toggle Bluetooth (reconnects the saved headset or starts pairing if none is saved), or hold for ≥ 1.8 s to scan and pair a new audio headset (Class of Device filtered so laptops/monitors are ignored). Link Key (`NVRAM_DATA`) and peer address are saved in internal flash when audio is idle or on power-off, and restored automatically on the next boot with automatic 48 kHz stereo A2DP streaming.
+- **Output priority (Bluetooth > 3.5 mm headphones > built-in speaker):** while a Bluetooth headset is connected, both the 3.5 mm headphone jack (via CS42L42 mute, keeping I2S clocks running) and the built-in speaker (unless forced on with `spk on`) are muted automatically, and restored when Bluetooth disconnects.
+- **LED feedback:** playback LEDs show a fast chase while scanning/pairing, slow blink on the right two LEDs while reconnecting, and a brief flash when connected.
+- **Console & tools:** `bt` serial console commands (`on`, `off`, `toggle`, `auto`, `forget`, `status`, `baud`, `ver`, `ping`, `bda`, `scan`, `connect`, `start`, `stop`, `disc`, `raw`, `dump`), Web Serial tool `tools/sp1-bt-probe.html`, host unit tests (`tests/host/test_wiced_hci.c`), and documentation in `docs/BLUETOOTH.md`.
+
+### Changed
+
+- CI builds and packages `sp-mix-full-bt.bin` and `sp-mix-full-bt.elf` alongside the existing firmware variants.
+
 ## [0.1.12-beta] - 2026-11-25
 
 Pre-release, controller mode refined. `sp-mix-full-midi.bin` has controller mode; `sp-mix-full.bin` (the mixer without MIDI) works as in 0.1.10. Settings from 0.1.11-beta and 0.1.10 carry over. The new settings (controller mode, button style) are saved in a record of their own, so flashing an older release back keeps the mix and the scenes.

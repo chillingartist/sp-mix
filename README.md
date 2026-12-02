@@ -1,8 +1,10 @@
 # SP-Mix
 
-SP-Mix is unofficial firmware for the teenage engineering SP-1 (nRF52840) that turns it into a class-compliant USB Audio Class 2 mixer with 8 inputs and 2 outputs. A host (Windows or iPad) plays four stereo tracks to the SP-1 over USB, and the SP-1's faders and buttons mix them live to stereo for the headphone jack (CS42L42) or, with no headphones plugged in, the built-in speaker (TAS2505, mono (L+R)/2). The host needs no driver. The firmware is built on Zephyr v4.3.1 with two small patches to Zephyr's USB stack.
+SP-Mix is unofficial firmware for the teenage engineering SP-1 (nRF52840) that turns it into a class-compliant USB Audio Class 2 mixer with 8 inputs and 2 outputs. A host (Windows or iPad) plays four stereo tracks to the SP-1 over USB, and the SP-1's faders and buttons mix them live to stereo for **Bluetooth headphones/speakers (A2DP, in `sp-mix-full-bt.bin`)**, the 3.5 mm headphone jack (CS42L42), or, with no headphones connected, the built-in speaker (TAS2505, mono (L+R)/2). The host needs no driver. The firmware is built on Zephyr v4.3.1 with two small patches to Zephyr's USB stack.
 
 ## What's new
+
+**v0.2.0 (2026-12-01): Bluetooth stereo audio output is now supported.** Flash `sp-mix-full-bt.bin` from the [v0.2.0 release](https://github.com/chillingartist/sp-mix/releases) (or build with `SP1M_BT=1 scripts/build.sh full`) to **stream the live mixed stereo output directly to Bluetooth headphones or speakers (A2DP)** using the SP-1's onboard Infineon CYBT-353027-02 module and its **stock factory firmware** (module flash is never written or erased). Hold **VOL+ and VOL−** together to toggle/reconnect (0.3–1.8 s) or pair a new headset (≥ 1.8 s); pairing keys are saved in flash for automatic reconnect on boot, and output priority is **Bluetooth > 3.5 mm headphones > built-in speaker**. See [Bluetooth audio](#bluetooth-audio) and [docs/BLUETOOTH.md](docs/BLUETOOTH.md).
 
 **v0.1.12-beta (2026-11-25, pre-release): controller mode refined.** The mute and solo buttons can send either **toggle** (127, then 0 per tap, for Logic Pro and Reaper's toggle actions) or **on/off** messages (127 on, 0 off, for DAWs that read the state): in controller mode, hold PLAY and tap BACK or FWD. The SP-1 now starts in the mode it was switched off in, and settings changed in controller mode (master volume, speaker and LED mode) are saved even when it is switched off without leaving the mode. See [Controller mode (beta)](#controller-mode-beta) and [CHANGELOG.md](CHANGELOG.md).
 
@@ -18,13 +20,14 @@ SP-Mix is unofficial firmware for the teenage engineering SP-1 (nRF52840) that t
 
 ## Status
 
-The current release is v0.1.10 (see [CHANGELOG.md](CHANGELOG.md)); v0.1.0 was the first public release. v0.1.11-beta and v0.1.12-beta are pre-releases that add [controller mode](#controller-mode-beta). The firmware runs on the SP-1 with Windows and iPad hosts, but long-run testing is not finished.
+The current release is **v0.2.0** (see [CHANGELOG.md](CHANGELOG.md)), which adds **Bluetooth stereo audio output (`sp-mix-full-bt.bin`)** alongside the standard mixer (`sp-mix-full.bin`) and MIDI / controller mode (`sp-mix-full-midi.bin`). The firmware runs on the SP-1 with Windows and iPad hosts, but long-run testing is not finished.
 
 Verified on hardware:
 
 - **Safety base (milestone M0):** all three ways into the bootloader work (hold Track 1 + Track 4 for 3 s while the firmware runs, hold them while plugging in USB, or the `dfu` console command). Watchdog, stall and crash records survive the reset and are reported after the restart.
 - **USB (M1):** Windows and iPad enumerate the SP-1 as an 8-channel playback device. Per-channel levels match the channel test file; all packets carry 48 frames and none are missing.
 - **Audio output (M2):** both codecs come up, the speaker plays (L+R)/2, and plugging in headphones switches the speaker off and caps the master volume at −20 dB. Faders, mute, solo, balance, scenes and LED meters have been tested.
+- **Bluetooth audio (v0.2.0, `sp-mix-full-bt.bin`):** verified with the stock CYBT-353027-02 module firmware (SDK 6.4.0.61) streaming the live 48 kHz I2S mix over A2DP to Bluetooth earbuds, including pairing, NVRAM Link Key persistence, boot auto-reconnect, `VOL+ + VOL−` button gestures, and output priority (**Bluetooth > 3.5 mm headphones > built-in speaker**).
 - **Timing:** in about 12 minutes of playback on Windows, including one stop and restart: 0 I2S errors, 0 underruns, an average of 495 µs and a maximum of 761 µs of processing per 1333 µs audio block, at most 1.63 ms between blocks, audio thread 38 % CPU, 63 % in total. The full build also works on an iPad.
 - **Storage across updates:** flashing new firmware through the bootloader leaves the settings area alone. On 2026-10-19, feldd's data at 0xF7000–0xFEFFF, where SP-Mix keeps its settings by default, was byte-identical after flashing SP-Mix and then feldd again. A scene saved with the `SP1M_STORAGE=low` layout survived a reboot ([#2](https://github.com/chillingartist/sp-mix/pull/2)). An update from one SP-Mix version to another has not been checked directly.
 
@@ -46,9 +49,12 @@ Not done yet:
 - **Browser console:** `tools/sp1-console.html` talks to the serial port from Chrome or Edge (Web Serial). It shows live button and fader readings, runs a per-button test, shows the status and reset history, and copies the diagnostics with one click.
 - **Power handling:** power off and on with FUNCTION, standby while on USB power, automatic power-off when no host is connected, and battery charging that can be switched on or off.
 
-Optional, in `sp-mix-full-midi.bin`: MIDI control over USB (the DAW drives the mixer), and from v0.1.11-beta a [controller mode](#controller-mode-beta) (the SP-1 drives the DAW). See [docs/MIDI.md](docs/MIDI.md).
+Optional builds:
 
-Not included: audio back to the host, the 3.5 mm analog input, Bluetooth and effects. Android is not a target platform.
+- **`sp-mix-full-bt.bin` (`SP1M_BT=1`):** **Bluetooth stereo audio output (A2DP)** using the SP-1's onboard CYBT-353027-02 module with its stock factory firmware. See [Bluetooth audio](#bluetooth-audio) and [docs/BLUETOOTH.md](docs/BLUETOOTH.md).
+- **`sp-mix-full-midi.bin` (`SP1M_MIDI=1`):** MIDI control over USB (the DAW drives the mixer) and [controller mode](#controller-mode-beta) (the SP-1 drives the DAW). See [docs/MIDI.md](docs/MIDI.md).
+
+Not included: audio back to the host, the 3.5 mm analog input, BLE-MIDI and effects. Android is not a target platform.
 
 ## Disclaimer
 
@@ -67,7 +73,10 @@ Not included: audio back to the host, the 3.5 mm analog input, Bluetooth and eff
 
 ### Install the firmware
 
-1. Download `sp-mix-full.bin` from the [Releases](https://github.com/chillingartist/sp-mix/releases) page (in v0.1.0 the file is called `sp1mixer-full.bin`). For MIDI control, take `sp-mix-full-midi.bin` instead (see [docs/MIDI.md](docs/MIDI.md)); for [controller mode](#controller-mode-beta), take it from the latest pre-release (v0.1.12-beta).
+1. Download a firmware image from the [Releases](https://github.com/chillingartist/sp-mix/releases) page:
+   - **`sp-mix-full-bt.bin`** for the mixer with **Bluetooth stereo audio output (A2DP)** (see [Bluetooth audio](#bluetooth-audio)).
+   - `sp-mix-full.bin` for the standard mixer without Bluetooth or MIDI.
+   - `sp-mix-full-midi.bin` for MIDI control and [controller mode](#controller-mode-beta) (see [docs/MIDI.md](docs/MIDI.md)).
 2. Put the SP-1 into its bootloader by holding **Track 1 + Track 4** while you plug in the USB cable. Keep holding until the updater sees the device. This is a feature of the SP-1's bootloader and works with any firmware installed.
 3. Write the `.bin` file with the [Solderless web updater](https://solderless.engineering), a web tool that flashes the SP-1 through its bootloader, and follow its instructions.
 4. The SP-1 restarts into the mixer. The LEDs light up briefly, then the track LEDs stay dimly lit. The host now sees a USB audio device with 8 output channels and a serial port.
@@ -141,6 +150,22 @@ The SP-1 appears as one 8-channel playback device with a 7.1 channel layout. The
 - Track LEDs show the level the host sends for that track, before the fader. A track LED is off when the track is muted or silenced by another track's solo. It blinks fast when the track is soloed and slowly while its fader waits for soft takeover. In the scene layer, the track LEDs instead show which slots hold a scene (dim) and the scene last saved or recalled (bright).
 - Playback LEDs in meter mode show the output level, with steps at −30, −18, −9 and −3 dBFS. In status mode, LEDs 1–4 show USB connected, streaming, headphones in, and charging (blinking). All four flash briefly on a buffer underrun.
 
+## Bluetooth audio
+
+**Bluetooth stereo audio output (A2DP) is now supported** in `sp-mix-full-bt.bin` (from v0.2.0). The SP-1 drives its onboard Infineon **CYBT-353027-02** module over UART0 (WICED HCI-Control) and streams the live mixed 48 kHz stereo output directly over the shared I2S bus to Bluetooth headphones or speakers—using the module's **stock factory firmware**, with zero extra nRF52840 audio CPU load and without ever writing or erasing the module's flash.
+
+### Controls & pairing (standalone)
+
+| Control | Action |
+| --- | --- |
+| Hold **VOL+ + VOL−** (0.3–1.8 s, release) | Toggle Bluetooth on/off. When turning on, reconnects the saved headset (or enters pairing scan if none is saved). |
+| Hold **VOL+ + VOL−** (≥ 1.8 s) | Force a new-device pairing scan. Put your headphones/speaker in pairing mode; SP-Mix filters by Bluetooth audio Class of Device, connects automatically, saves the pairing key, and starts 48 kHz stereo streaming. |
+
+- **Output priority:** **Bluetooth > 3.5 mm headphones > built-in speaker.** While a Bluetooth headset is connected, both the 3.5 mm headphone jack and the built-in speaker (unless forced on with `spk on`) are muted automatically, and restored when Bluetooth disconnects.
+- **Auto-reconnect on boot:** the last paired headset address and Link Key (`NVRAM_DATA`) are stored in internal flash (`0x5303`, written only when audio is idle or on power-off). If Bluetooth was left on, SP-Mix automatically reconnects on the next power-up and resumes streaming.
+- **LED feedback (playback LEDs 1–4):** fast chase while scanning/pairing; slow blink on the right two LEDs while reconnecting; brief 1.2 s flash when connected.
+- **Details & browser tool:** see [docs/BLUETOOTH.md](docs/BLUETOOTH.md) and `tools/sp1-bt-probe.html`.
+
 ## Controller mode (beta)
 
 In controller mode the SP-1 is a control surface for your DAW. The faders and buttons send MIDI to the DAW, the DAW's own faders, mute, solo and pan follow, and the DAW does the mixing. The SP-1 stays your audio interface: the DAW's mix plays from its headphone jack or speaker at 0 dB, with only the SP-1's master volume applied, so nothing is turned down twice. One USB cable carries both the audio and the control.
@@ -213,6 +238,7 @@ Next to the audio device, the SP-1 shows up as a USB serial port (CDC ACM).
 | `audio coop\|preempt` | Run the audio thread above (default) or below the USB threads. For comparison tests: not saved, and it clears the counters. |
 | `vol <-60..0>\|off` | Master volume in dB |
 | `codec [cs <reg hex> \| tas <page hex> <reg hex>]` | Codec bring-up status, or read one CS42L42 or TAS2505 register |
+| `bt <subcmd>` | `full-bt` build: Bluetooth audio control (`on`, `off`, `toggle`, `auto`, `forget`, `status`, `scan`, `connect`, `start`, `stop`, `disc`, `ver`, `bda`, `dump`; see [docs/BLUETOOTH.md](docs/BLUETOOTH.md)) |
 | `charge on\|off` | Battery charging on or off |
 | `dfu` | Reboot into the bootloader |
 | `reboot` | Restart. The codecs are muted first. |
@@ -277,7 +303,7 @@ scripts/build.sh m1      # + 8-channel USB audio, received and counted but not p
 scripts/build.sh full    # complete mixer (the default)
 ```
 
-The output is `build-<variant>/zephyr/zephyr.bin` (`build-full-midi` with `SP1M_MIDI=1`, and `-low` appended with `SP1M_STORAGE=low`), which you flash through the bootloader as [above](#install-the-firmware). The release file `sp-mix-full.bin` is the `full` build, and `sp-mix-full-midi.bin` is `SP1M_MIDI=1 scripts/build.sh full`. Arguments after the variant name go to `west build`. The build embeds the commit (`git describe --always --dirty`), which `status` shows as `fw`.
+The output is `build-<variant>/zephyr/zephyr.bin` (`build-full-bt` with `SP1M_BT=1`, `build-full-midi` with `SP1M_MIDI=1`, and `-low` appended with `SP1M_STORAGE=low`), which you flash through the bootloader as [above](#install-the-firmware). The release files are `sp-mix-full.bin` (`full`), `sp-mix-full-bt.bin` (`SP1M_BT=1 scripts/build.sh full`) and `sp-mix-full-midi.bin` (`SP1M_MIDI=1 scripts/build.sh full`). Arguments after the variant name go to `west build`. The build embeds the commit (`git describe --always --dirty`), which `status` shows as `fw`.
 
 The application is linked at 0x20000, above the bootloader. `boards/teenage_engineering/sp1/board.cmake` also sets up J-Link, pyOCD and nrfjprog runners, but only for units with SWD access.
 
@@ -293,6 +319,7 @@ The firmware's own Kconfig options are defined in [`Kconfig`](Kconfig). Set them
 | --- | --- | --- |
 | `CONFIG_SP1M_VARIANT` | `"full"` | Variant name shown by `status` (set by `conf/m0.conf`, `conf/m1.conf`) |
 | `CONFIG_SP1M_USB`, `CONFIG_SP1M_UAC2`, `CONFIG_SP1M_CDC`, `CONFIG_SP1M_AUDIO_OUT` | `y` | USB device, 8-channel UAC2 input, serial console, and audio output (codecs, I2S, mixer, ASRC) |
+| `CONFIG_SP1M_BT` | `n` | Bluetooth A2DP stereo audio output via onboard CYBT-353027-02 module (`SP1M_BT=1`, [docs/BLUETOOTH.md](docs/BLUETOOTH.md)) |
 | `CONFIG_SP1M_USB_VID`, `CONFIG_SP1M_USB_PID` | `0x1209`, `0x0001` | USB IDs. The default is the [pid.codes](https://pid.codes) test ID, and distributed builds should use a registered ID. |
 | `CONFIG_SP1M_USB_BCD_DEVICE` | `0x0100` | Device release number. Each variant uses its own so that Windows re-reads the descriptors. |
 | `CONFIG_SP1M_HP_ATTEN_DB` | `12` | Fixed headphone attenuation below the CS42L42 maximum, in dB (0 to 62) |
@@ -309,14 +336,14 @@ cmake --build build-host
 ./build-host/sp1m_tests            # or: ctest --test-dir build-host
 ```
 
-The tests cover the ring buffer, the mixer (balance law, mute/solo, DC blocker, soft clip), ASRC accounting and accuracy, closed-loop simulations of the clock-rate estimator with SOF-locked and unlocked hosts, button ladder decoding and debouncing, fader conditioning, the scene storage format (CRC, out-of-range values), the UI gestures and volume safety rules, and the command parser. They are built with AddressSanitizer and UndefinedBehaviorSanitizer.
+The tests cover the ring buffer, the mixer (balance law, mute/solo, DC blocker, soft clip), ASRC accounting and accuracy, closed-loop simulations of the clock-rate estimator with SOF-locked and unlocked hosts, button ladder decoding and debouncing, fader conditioning, the scene storage format (CRC, out-of-range values), the UI gestures and volume safety rules, the command parser, and the WICED HCI Bluetooth protocol codec/safety filter. They are built with AddressSanitizer and UndefinedBehaviorSanitizer.
 
 ## Project layout
 
 | Path | Contents |
 | --- | --- |
-| `src/core/` | Plain C without Zephyr dependencies: mixer, ASRC, clock-rate estimator, ring buffer, button decoding, fader conditioning, interaction state machine, scene storage format, command parser |
-| `src/platform/` | Zephyr glue: USB, I2S, codecs (I2C), SAADC, PWM LEDs, watchdog and fault records, stall watcher, power, NVS storage, serial console |
+| `src/core/` | Plain C without Zephyr dependencies: mixer, ASRC, clock-rate estimator, ring buffer, button decoding, fader conditioning, interaction state machine, scene storage format, command parser, WICED HCI codec |
+| `src/platform/` | Zephyr glue: USB, I2S, codecs (I2C), SAADC, PWM LEDs, watchdog and fault records, stall watcher, power, NVS storage, serial console, Bluetooth UART manager |
 | `boards/teenage_engineering/sp1/` | SP-1 board definition (application linked at 0x20000) |
 | `app.overlay` | USB functions: UAC2 8-channel adaptive playback and CDC ACM |
 | `prj.conf`, `conf/` | Full build configuration, and the `m0`/`m1` variants |
@@ -324,18 +351,20 @@ The tests cover the ring buffer, the mixer (balance law, mute/solo, DC blocker, 
 | `zephyr-patches/` | The two Zephyr patches |
 | `scripts/` | `build.sh`, `apply-zephyr-patches.sh` |
 | `tests/host/` | Host unit tests |
-| `tools/` | Web Serial console and test WAV generators |
-| `docs/` | Design document and test procedures |
+| `tools/` | Web Serial console, Bluetooth web console and test WAV generators |
+| `docs/` | Design document, Bluetooth guide and test procedures |
 
 ## Documentation
 
 - [docs/DESIGN.md](docs/DESIGN.md): the design document, covering design decisions, hardware constraints, architecture, the USB design, the audio pipeline, threads, safety and recovery, milestones and implementation status.
+- [docs/BLUETOOTH.md](docs/BLUETOOTH.md): Bluetooth stereo audio output (A2DP) guide, safety rules, button gestures and console commands.
 - [docs/TESTING.md](docs/TESTING.md): hardware bring-up and test procedures for each milestone.
 - [CHANGELOG.md](CHANGELOG.md): release notes.
 
 ## Tools
 
 - `tools/sp1-console.html`: Web Serial console for Chrome and Edge (see [Serial console](#serial-console)).
+- `tools/sp1-bt-probe.html`: Web Serial Bluetooth audio control and diagnostic console for `sp-mix-full-bt.bin`.
 - `tools/channel-test.py [out.wav] [seconds] [sample rate]`: writes an 8-channel 7.1 WAV (default `sp1-channel-test.wav`, 10 s) with a 1 kHz tone on every channel, channel N at −3·N dBFS. With the host volume at 100 %, `status` should read −3, −6, ... −24 in `peak dBFS`.
 - `tools/mixer-test.py [out.wav] [seconds] [sample rate]`: writes an 8-channel WAV (default `sp-mix-test.wav`, 30 s) in which each track plays its own note and rhythm at −14 dBFS peak. Track 1 plays C4 once a second, Track 2 plays E4 twice a second, Track 3 plays long G4 notes, and Track 4 plays fast C5 ticks. The pattern repeats every 3 s, so it loops cleanly. With it, fader, mute, solo and balance changes are easy to hear.
 
